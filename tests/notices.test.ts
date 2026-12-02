@@ -41,8 +41,11 @@ const isNumber = (value: unknown): value is number => typeof value === "number";
 
 const isBoolean = (value: unknown): value is boolean => typeof value === "boolean";
 
+const isObject = (value: unknown): value is object =>
+	typeof value === "object" && value !== null;
+
 const isRequest = (value: unknown): value is Request => {
-	if (typeof value !== "object" || value === null) {
+	if (!isObject(value)) {
 		return false;
 	}
 
@@ -64,7 +67,7 @@ const isRequest = (value: unknown): value is Request => {
 };
 
 const isProtocolRecord = (value: unknown): value is ProtocolRecord => {
-	if (typeof value !== "object" || value === null) {
+	if (!isObject(value)) {
 		return false;
 	}
 
@@ -84,7 +87,7 @@ const isProtocolRecord = (value: unknown): value is ProtocolRecord => {
 };
 
 const isNoticeMessage = (value: unknown): value is NoticeMessage => {
-	if (typeof value !== "object" || value === null) {
+	if (!isObject(value)) {
 		return false;
 	}
 
@@ -104,7 +107,7 @@ const isNoticeMessage = (value: unknown): value is NoticeMessage => {
 };
 
 const isMessagesPayload = (value: unknown): value is MessagesPayload => {
-	if (typeof value !== "object" || value === null) {
+	if (!isObject(value)) {
 		return false;
 	}
 
@@ -120,7 +123,7 @@ const isMessagesPayload = (value: unknown): value is MessagesPayload => {
 };
 
 const isBashPayload = (value: unknown): value is BashPayload => {
-	if (typeof value !== "object" || value === null) {
+	if (!isObject(value)) {
 		return false;
 	}
 
@@ -446,7 +449,8 @@ test("a Notice written while a turn is running waits for that turn to end", asyn
 	try {
 		await pi.request({ type: "get_state" });
 		const after = pi.events.length;
-		pi.child.stdin!.write(`${JSON.stringify({ type: "prompt", message: "what is running?" })}\n`);
+		const prompt: RpcCommand = { type: "prompt", message: "what is running?" };
+		pi.child.stdin!.write(`${JSON.stringify(prompt)}\n`);
 		await waitForRequests(workspace.log, 1);
 
 		const notice = "Run 61bf65f6 for Bead pi-notices-ac7 ended merged.";
