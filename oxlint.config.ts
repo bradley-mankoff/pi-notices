@@ -15,7 +15,8 @@ export default defineConfig({
 	jsPlugins: [{ name: "anti-slop", specifier: "./tools/oxlint/anti-slop/index.ts" }],
 	rules: {
 		"anti-slop/no-module-mocking": "error",
-		"anti-slop/no-runtime-typeof": "error",
+		// No schema library in this schema-free project, so typeof checks live only inside small type predicates.
+		"anti-slop/no-runtime-typeof": ["error", { allowInTypeGuards: true }],
 		"anti-slop/no-shape-in-symbol-names": "error",
 		"anti-slop/no-unknown-parameters": "error",
 		"anti-slop/require-readable-spacing": "error",

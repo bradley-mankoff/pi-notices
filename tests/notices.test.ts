@@ -20,7 +20,116 @@ const testProvider = path.join(repoRoot, "tests", "fixtures", "notices-test-prov
 /** One model request the test provider answered: when it started, and what it was sent. */
 type Request = { at: number; messages: Array<string> };
 
-type ProtocolRecord = { type: string; [key: string]: unknown };
+/** One pi RPC record: the envelope the tests read, with its payload left for a later check. */
+type ProtocolRecord = { type: string; id?: string; data?: unknown };
+
+/** A command the tests send pi: the envelope pi reads, with only the fields the tests use. */
+type RpcCommand = { type: string; command?: string; message?: string };
+
+/** A Notice message pi holds in the conversation: the fields the tests read. */
+type NoticeMessage = { role: string; customType?: string; display?: boolean; content?: unknown };
+
+/** The payload of a get_messages answer: the conversation the tests filter for Notices. */
+type MessagesPayload = { messages: Array<NoticeMessage> };
+
+/** The payload of a bash answer: the shell output the tests read. */
+type BashPayload = { output: string };
+
+const isString = (value: unknown): value is string => typeof value === "string";
+
+const isNumber = (value: unknown): value is number => typeof value === "number";
+
+const isBoolean = (value: unknown): value is boolean => typeof value === "boolean";
+
+const isRequest = (value: unknown): value is Request => {
+	if (typeof value !== "object" || value === null) {
+		return false;
+	}
+
+	if (!("at" in value) || !("messages" in value)) {
+		return false;
+	}
+
+	const { at, messages } = value;
+
+	if (!isNumber(at)) {
+		return false;
+	}
+
+	if (!Array.isArray(messages)) {
+		return false;
+	}
+
+	return messages.every(isString);
+};
+
+const isProtocolRecord = (value: unknown): value is ProtocolRecord => {
+	if (typeof value !== "object" || value === null) {
+		return false;
+	}
+
+	if (!("type" in value)) {
+		return false;
+	}
+
+	if (!isString(value.type)) {
+		return false;
+	}
+
+	if ("id" in value && value.id !== undefined && !isString(value.id)) {
+		return false;
+	}
+
+	return true;
+};
+
+const isNoticeMessage = (value: unknown): value is NoticeMessage => {
+	if (typeof value !== "object" || value === null) {
+		return false;
+	}
+
+	if (!("role" in value) || !isString(value.role)) {
+		return false;
+	}
+
+	if ("customType" in value && value.customType !== undefined && !isString(value.customType)) {
+		return false;
+	}
+
+	if ("display" in value && value.display !== undefined && !isBoolean(value.display)) {
+		return false;
+	}
+
+	return true;
+};
+
+const isMessagesPayload = (value: unknown): value is MessagesPayload => {
+	if (typeof value !== "object" || value === null) {
+		return false;
+	}
+
+	if (!("messages" in value)) {
+		return false;
+	}
+
+	if (!Array.isArray(value.messages)) {
+		return false;
+	}
+
+	return value.messages.every(isNoticeMessage);
+};
+
+const isBashPayload = (value: unknown): value is BashPayload => {
+	if (typeof value !== "object" || value === null) {
+		return false;
+	}
+
+	if (!("output" in value)) {
+		return false;
+	}
+
+	return isString(value.output);
+};
 
 type Workspace = {
 	dir: string;
@@ -49,14 +158,25 @@ function makeWorkspace(delayMs = 0): Workspace {
 	};
 }
 
-const readRequests = (log: string): Array<Request> =>
-	fs.existsSync(log)
-		? fs
-				.readFileSync(log, "utf8")
-				.split("\n")
-				.filter(Boolean)
-				.map((line) => JSON.parse(line) as Request)
-		: [];
+const readRequests = (log: string): Array<Request> => {
+	if (!fs.existsSync(log)) {
+		return [];
+	}
+
+	return fs
+		.readFileSync(log, "utf8")
+		.split("\n")
+		.filter(Boolean)
+		.map((line) => {
+			const parsed: unknown = JSON.parse(line);
+
+			if (!isRequest(parsed)) {
+				throw new Error(`the test provider wrote a malformed request line: ${line}`);
+			}
+
+			return parsed;
+		});
+};
 
 const appendNotice = (workspace: Workspace, line: string): void => {
 	fs.mkdirSync(path.dirname(workspace.noticeFile), { recursive: true });
@@ -124,17 +244,22 @@ function startPi(workspace: Workspace, { watch = true }: { watch?: boolean } = {
 				continue;
 			}
 
-			const record = JSON.parse(line) as ProtocolRecord;
-			const id = typeof record.id === "string" ? record.id : undefined;
+			const parsed: unknown = JSON.parse(line);
 
-			if (record.type === "response" && id && pending.has(id)) {
-				const resolve = pending.get(id)!;
-				pending.delete(id);
-				resolve(record);
+			if (!isProtocolRecord(parsed)) {
 				continue;
 			}
 
-			events.push(record);
+			const id = parsed.id;
+
+			if (parsed.type === "response" && id && pending.has(id)) {
+				const resolve = pending.get(id)!;
+				pending.delete(id);
+				resolve(parsed);
+				continue;
+			}
+
+			events.push(parsed);
 
 			for (const wake of waiters) {
 				wake();
@@ -146,7 +271,7 @@ function startPi(workspace: Workspace, { watch = true }: { watch?: boolean } = {
 		stderr += chunk;
 	});
 
-	const request = (command: Record<string, unknown>): Promise<ProtocolRecord> => {
+	const request = (command: RpcCommand): Promise<ProtocolRecord> => {
 		const id = `req-${++nextId}`;
 
 		return new Promise((resolve, reject) => {
@@ -221,10 +346,14 @@ function startPi(workspace: Workspace, { watch = true }: { watch?: boolean } = {
 		);
 
 	/** The Notice messages the conversation holds: the custom messages the extension added. */
-	const notices = async (): Promise<Array<Record<string, unknown>>> => {
+	const notices = async (): Promise<Array<NoticeMessage>> => {
 		const { data } = await request({ type: "get_messages" });
 
-		return noticeMessages((data as { messages: Array<Record<string, unknown>> }).messages);
+		if (!isMessagesPayload(data)) {
+			throw new Error(`get_messages returned a malformed payload: ${JSON.stringify(data)}`);
+		}
+
+		return noticeMessages(data.messages);
 	};
 
 	return { child, events, request, waitForSettled, notices, stop, stderr: () => stderr };
@@ -248,11 +377,11 @@ async function waitForRequests(log: string, count: number, timeoutMs = 10_000): 
 }
 
 /** The Notice messages pi holds in the conversation: custom messages the extension added. */
-const noticeMessages = (messages: Array<Record<string, unknown>>): Array<Record<string, unknown>> =>
+const noticeMessages = (messages: Array<NoticeMessage>): Array<NoticeMessage> =>
 	messages.filter((message) => message.role === "custom" && message.customType === "notice");
 
-const contentOf = (message: Record<string, unknown>): string =>
-	typeof message.content === "string" ? message.content : JSON.stringify(message.content);
+const contentOf = (message: NoticeMessage): string =>
+	isString(message.content) ? message.content : JSON.stringify(message.content);
 
 type RunningPi = ReturnType<typeof startPi>;
 
@@ -383,11 +512,12 @@ test("a child process started from the session is not handed PI_NOTICES_FILE", a
 		await pi.request({ type: "get_state" });
 
 		const { data } = await pi.request({ type: "bash", command: "printenv PI_NOTICES_FILE || true" });
-		assert.equal(
-			(data as { output: string }).output,
-			"",
-			"the child process was not handed the session's inbox",
-		);
+
+		if (!isBashPayload(data)) {
+			throw new Error(`bash returned a malformed payload: ${JSON.stringify(data)}`);
+		}
+
+		assert.equal(data.output, "", "the child process was not handed the session's inbox");
 	} finally {
 		await pi.stop();
 	}

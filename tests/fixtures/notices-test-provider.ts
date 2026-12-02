@@ -11,21 +11,32 @@
 import { appendFileSync } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
-import type { Api, AssistantMessage, Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
+import type {
+	Api,
+	AssistantMessage,
+	Message,
+	Model,
+	SimpleStreamOptions,
+	TranscriptContext,
+} from "@earendil-works/pi-ai";
 
 const api = "notices-test";
 const log = process.env.NOTICES_TEST_LOG ?? "/dev/null";
 const delayMs = Number(process.env.NOTICES_TEST_DELAY_MS ?? 0);
 
-const model = (id: string) => ({
-	id,
-	name: id,
-	reasoning: false,
-	input: ["text"] as Array<"text" | "image">,
-	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-	contextWindow: 100_000,
-	maxTokens: 4096,
-});
+const model = (id: string) => {
+	const input: Array<"text" | "image"> = ["text"];
+
+	return {
+		id,
+		name: id,
+		reasoning: false,
+		input,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		contextWindow: 100_000,
+		maxTokens: 4096,
+	};
+};
 
 const message = (requested: Model<Api>, text: string): AssistantMessage => ({
 	role: "assistant",
@@ -47,12 +58,16 @@ const message = (requested: Model<Api>, text: string): AssistantMessage => ({
 
 // Module scope: it captures nothing from the extension function, so defining it inside would
 // rebuild the same function on every load.
-const streamSimple = (requested: Model<Api>, context: unknown, _options?: SimpleStreamOptions) => {
+const streamSimple = (
+	requested: Model<Api>,
+	context: TranscriptContext,
+	_options?: SimpleStreamOptions,
+) => {
 	appendFileSync(
 		log,
 		`${JSON.stringify({
 			at: Date.now(),
-			messages: ((context as { messages?: Array<unknown> }).messages ?? []).map(textOf),
+			messages: context.messages.map(textOf),
 		})}\n`,
 	);
 	const stream = createAssistantMessageEventStream();
@@ -87,31 +102,15 @@ export default function noticesTestProvider(pi: ExtensionAPI): void {
 	});
 }
 
+const isString = (value: unknown): value is string => typeof value === "string";
+
 /** The text a message carries (copied from pi-flows, so this fixture stands alone). */
-const textOf = (message: unknown): string => {
-	if (typeof message !== "object" || message === null) {
-		return "";
-	}
+const textOf = (message: Message): string => {
+	const content = message.content;
 
-	const { content } = message as { content?: unknown };
-
-	if (typeof content === "string") {
+	if (isString(content)) {
 		return content;
 	}
 
-	if (!Array.isArray(content)) {
-		return "";
-	}
-
-	return content
-		.flatMap((part) => {
-			if (typeof part !== "object" || part === null) {
-				return [];
-			}
-
-			const { type, text } = part as { type?: unknown; text?: unknown };
-
-			return type === "text" && typeof text === "string" ? [text] : [];
-		})
-		.join("\n");
+	return content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
 };
