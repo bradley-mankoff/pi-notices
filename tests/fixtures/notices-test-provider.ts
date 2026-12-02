@@ -10,13 +10,8 @@
  */
 import { appendFileSync } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import {
-	createAssistantMessageEventStream,
-	type Api,
-	type AssistantMessage,
-	type Model,
-	type SimpleStreamOptions,
-} from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
 
 const api = "notices-test";
 const log = process.env.NOTICES_TEST_LOG ?? "/dev/null";
@@ -26,7 +21,7 @@ const model = (id: string) => ({
 	id,
 	name: id,
 	reasoning: false,
-	input: ["text"] as ("text" | "image")[],
+	input: ["text"] as Array<"text" | "image">,
 	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 	contextWindow: 100_000,
 	maxTokens: 4096,
@@ -50,30 +45,38 @@ const message = (requested: Model<Api>, text: string): AssistantMessage => ({
 	timestamp: Date.now(),
 });
 
-export default function noticesTestProvider(pi: ExtensionAPI): void {
-	const streamSimple = (requested: Model<Api>, context: unknown, _options?: SimpleStreamOptions) => {
-		appendFileSync(
-			log,
-			`${JSON.stringify({
-				at: Date.now(),
-				messages: ((context as { messages?: unknown[] }).messages ?? []).map(textOf),
-			})}\n`,
-		);
-		const stream = createAssistantMessageEventStream();
-		const answer = () => {
-			const text = "answered";
-			const reply = message(requested, text);
-			stream.push({ type: "start", partial: reply });
-			stream.push({ type: "text_start", contentIndex: 0, partial: reply });
-			stream.push({ type: "text_delta", contentIndex: 0, delta: text, partial: reply });
-			stream.push({ type: "text_end", contentIndex: 0, content: text, partial: reply });
-			stream.push({ type: "done", reason: "stop", message: reply });
-		};
-		if (delayMs > 0) setTimeout(answer, delayMs);
-		else queueMicrotask(answer);
-		return stream;
+// Module scope: it captures nothing from the extension function, so defining it inside would
+// rebuild the same function on every load.
+const streamSimple = (requested: Model<Api>, context: unknown, _options?: SimpleStreamOptions) => {
+	appendFileSync(
+		log,
+		`${JSON.stringify({
+			at: Date.now(),
+			messages: ((context as { messages?: Array<unknown> }).messages ?? []).map(textOf),
+		})}\n`,
+	);
+	const stream = createAssistantMessageEventStream();
+
+	const answer = () => {
+		const text = "answered";
+		const reply = message(requested, text);
+		stream.push({ type: "start", partial: reply });
+		stream.push({ type: "text_start", contentIndex: 0, partial: reply });
+		stream.push({ type: "text_delta", contentIndex: 0, delta: text, partial: reply });
+		stream.push({ type: "text_end", contentIndex: 0, content: text, partial: reply });
+		stream.push({ type: "done", reason: "stop", message: reply });
 	};
 
+	if (delayMs > 0) {
+		setTimeout(answer, delayMs);
+	} else {
+		queueMicrotask(answer);
+	}
+
+	return stream;
+};
+
+export default function noticesTestProvider(pi: ExtensionAPI): void {
 	pi.registerProvider("notices-test", {
 		name: "Notices test provider",
 		api,
@@ -86,14 +89,28 @@ export default function noticesTestProvider(pi: ExtensionAPI): void {
 
 /** The text a message carries (copied from pi-flows, so this fixture stands alone). */
 const textOf = (message: unknown): string => {
-	if (typeof message !== "object" || message === null) return "";
+	if (typeof message !== "object" || message === null) {
+		return "";
+	}
+
 	const { content } = message as { content?: unknown };
-	if (typeof content === "string") return content;
-	if (!Array.isArray(content)) return "";
+
+	if (typeof content === "string") {
+		return content;
+	}
+
+	if (!Array.isArray(content)) {
+		return "";
+	}
+
 	return content
 		.flatMap((part) => {
-			if (typeof part !== "object" || part === null) return [];
+			if (typeof part !== "object" || part === null) {
+				return [];
+			}
+
 			const { type, text } = part as { type?: unknown; text?: unknown };
+
 			return type === "text" && typeof text === "string" ? [text] : [];
 		})
 		.join("\n");

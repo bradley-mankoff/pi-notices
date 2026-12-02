@@ -21,4 +21,16 @@ export default defineConfig({
 		"anti-slop/require-readable-spacing": "error",
 		"anti-slop/require-safety-comment-for-type-assertion": "error",
 	},
+	overrides: [
+		{
+			files: ["**/*.ts"],
+			rules: {
+				// node:test tracks the promise of each top-level test() call itself, so the call needs no void.
+				"typescript/no-floating-promises": [
+					"error",
+					{ allowForKnownSafeCalls: [{ from: "package", name: ["test"], package: "node:test" }] },
+				],
+			},
+		},
+	],
 });
