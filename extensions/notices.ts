@@ -16,7 +16,7 @@
  * `session_start` is the starting point, so earlier lines are not replayed to whoever
  * already acted on them.
  */
-import * as fs from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, watch } from "node:fs";
 import { basename, dirname } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
@@ -41,7 +41,11 @@ const takeNoticeFile = (): string | undefined => {
 	const processWide = globalThis as typeof globalThis & { [noticeFileKey]?: string };
 	const inherited = process.env.PI_NOTICES_FILE || undefined;
 	delete process.env.PI_NOTICES_FILE;
-	if (inherited) processWide[noticeFileKey] = inherited;
+
+	if (inherited) {
+		processWide[noticeFileKey] = inherited;
+	}
+
 	return processWide[noticeFileKey];
 };
 
@@ -54,31 +58,42 @@ export default function notices(pi: ExtensionAPI): void {
 	const watchFile = (file: string): Watch => {
 		const dir = dirname(file);
 		const name = basename(file);
-		fs.mkdirSync(dir, { recursive: true });
+		mkdirSync(dir, { recursive: true });
 
 		// Everything already in the file belongs to an earlier session.
-		let offset = fs.existsSync(file) ? fs.statSync(file).size : 0;
+		let offset = existsSync(file) ? statSync(file).size : 0;
 		let timer: NodeJS.Timeout | undefined;
 
 		const deliver = () => {
 			timer = undefined;
 			let contents: Buffer;
+
 			try {
-				contents = fs.readFileSync(file);
+				contents = readFileSync(file);
 			} catch {
 				return;
 			}
+
 			// A replaced or emptied file is a new one: read it from the start.
-			if (contents.length < offset) offset = 0;
+			if (contents.length < offset) {
+				offset = 0;
+			}
+
 			const lastNewline = contents.lastIndexOf(0x0a);
-			if (lastNewline < offset) return;
+
+			if (lastNewline < offset) {
+				return;
+			}
+
 			const lines = contents
 				.subarray(offset, lastNewline + 1)
 				.toString("utf8")
 				.split("\n")
 				.map((line) => line.replace(/\r$/, ""))
 				.filter((line) => line.trim() !== "");
+
 			offset = lastNewline + 1;
+
 			for (const line of lines) {
 				pi.sendMessage(
 					{ customType: "notice", content: `Notice: ${line}`, display: true },
@@ -89,17 +104,27 @@ export default function notices(pi: ExtensionAPI): void {
 
 		// One line arrives as one write; the short wait covers a write still in progress.
 		const schedule = () => {
-			if (timer) clearTimeout(timer);
+			if (timer) {
+				clearTimeout(timer);
+			}
+
 			timer = setTimeout(deliver, 50);
 		};
 
-		const watcher = fs.watch(dir, (_event, changed) => {
-			if (changed && changed.toString() !== name) return;
+		const watcher = watch(dir, (_event, changed) => {
+			if (changed && changed.toString() !== name) {
+				return;
+			}
+
 			schedule();
 		});
+
 		return {
 			stop: () => {
-				if (timer) clearTimeout(timer);
+				if (timer) {
+					clearTimeout(timer);
+				}
+
 				watcher.close();
 			},
 		};
