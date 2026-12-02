@@ -38,6 +38,7 @@ const noticeFileKey = Symbol.for("pi-notices.file");
  */
 const takeNoticeFile = (): string | undefined => {
 	// Every load in this process reaches the same slot, so the file outlives a rebuild.
+	// SAFETY: Symbol.for returns the same process-wide slot on every load, and only takeNoticeFile writes this key.
 	const processWide = globalThis as typeof globalThis & { [noticeFileKey]?: string };
 	const inherited = process.env.PI_NOTICES_FILE || undefined;
 	delete process.env.PI_NOTICES_FILE;
